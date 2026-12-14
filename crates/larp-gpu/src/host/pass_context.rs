@@ -52,6 +52,9 @@ mod tests {
         assert_eq!(classify("draw [vertex 1d7b30217b395cd8, pixel abc]"), "tiled-lighting");
         assert_eq!(classify("draw [vertex e732a8b4bea4c0dd]"), "depth-of-field-composite");
         assert_eq!(classify("dispatch [compute b4db8c3785b6fbc5]"), "compute");
+        assert_eq!(classify("[mesh 123]"), "mesh");
+        assert_eq!(classify("[vertex 123]"), "raster");
+        assert_eq!(classify("sharpening (ours)"), "sharpen");
         assert_eq!(classify(""), "unknown");
         let context = Context {
             submission: 9, queue: "graphics", fence: 60, peer: "compute",

@@ -3,12 +3,32 @@ import argparse
 from datetime import datetime, timezone
 from html import escape
 import json
+import re
 from pathlib import Path
 from urllib.parse import quote
 
 
 def utc(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="milliseconds")
+
+
+def watchdog(root, crash):
+    path = root / "crashes.log"
+    if not crash or not path.is_file():
+        return None
+    header = f"unix time {crash['timestamp']}, process {crash['pid']}"
+    active = False
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if line.startswith("unix time "):
+                active = line.strip() == header
+            elif active:
+                match = re.search(r"card wait for (.*?) exceeded LARP_CARD_WAIT_BOUND_S after (\d+) s, "
+                                  r"submissions started (\d+), finished (\d+)", line)
+                if match:
+                    return dict(wait=match[1], seconds=int(match[2]), started=int(match[3]),
+                                finished=int(match[4]))
+    return None
 
 
 def collect(root):
@@ -39,6 +59,11 @@ def collect(root):
         events.append(dict(utc=utc(crash["timestamp"]), kind="crash", pid=crash["pid"]))
     events.sort(key=lambda event: datetime.fromisoformat(event["utc"].replace("Z", "+00:00")))
     findings = []
+    stall = watchdog(root, crash)
+    if stall:
+        crash["watchdog"] = stall
+        findings.append(f"GPU watchdog expired after {stall['seconds']} s waiting for {stall['wait']}. "
+                        f"Submissions outstanding: {stall['started'] - stall['finished']}.")
     if "0x887A0006" in crash.get("reason", []):
         findings.append("Device hung. Check the stopped command and queue context.")
     if any(row["kind"] == "timeout" for row in events):
