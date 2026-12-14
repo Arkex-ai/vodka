@@ -1,0 +1,12 @@
+name: Windows session tools
+on:
+  push:
+    branches: [windows-session-tools]
+permissions:
+  contents: read
+jobs:
+  tools:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -B -m unittest discover -v -s scripts/tests -p "test_vodka*.py"
