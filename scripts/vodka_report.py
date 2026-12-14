@@ -4,12 +4,37 @@ from datetime import datetime, timezone
 from html import escape
 import json
 import re
+import math
+import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
 
 def utc(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="milliseconds")
+
+
+def atomic_write(path, content):
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content.encode("utf-8"))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def normalize(value):
+    if not isinstance(value, str):
+        raise ValueError("invalid timestamp")
+    # Python 3.10 accepts three or six fractional digits.
+    stamp = re.sub(r"(?<=\d\d:\d\d:\d\d)\.(\d+)",
+                   lambda m: "." + m[1][:6].ljust(6, "0"), value.replace("Z", "+00:00"))
+    parsed = datetime.fromisoformat(stamp)
+    if parsed.tzinfo is None:
+        raise ValueError("missing UTC offset")
+    return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
 def watchdog(root, crash):
@@ -47,24 +72,54 @@ def collect(root):
     index = read("index.json", {})
     metrics = read("metrics.json", {})
     windows = read("windows.json", [])
-    events = list(metrics.get("events", []))
-    for event in windows:
-        events.append(dict(utc=event["utc"], kind="windows", provider=event["ProviderName"],
-                           event_id=event["Id"], record=event["RecordId"]))
-    crash = index.get("crash") or {}
-    save = index.get("autosave")
-    if save:
-        events.append(dict(utc=utc(save["modified"]), kind="autosave", version=save["version"]))
-    if crash:
-        events.append(dict(utc=utc(crash["timestamp"]), kind="crash", pid=crash["pid"]))
-    events.sort(key=lambda event: datetime.fromisoformat(event["utc"].replace("Z", "+00:00")))
+    events = []
+    rows = metrics.get("events", [])
+    if not isinstance(rows, list):
+        unavailable.append("metrics.json")
+        rows = []
+    for name, entries in (("metrics.json", rows), ("windows.json", windows)):
+        for row in entries:
+            try:
+                stamp = normalize(row["utc"])
+                if name == "windows.json":
+                    row = dict(kind="windows", provider=row["ProviderName"],
+                               event_id=row["Id"], record=row["RecordId"])
+                if not isinstance(row["kind"], str) or not row["kind"]:
+                    raise ValueError
+                if row["kind"] == "timing":
+                    for key in ("fps", "ms"):
+                        if type(row[key]) not in (int, float) or not math.isfinite(row[key]):
+                            raise ValueError
+                events.append(dict(row, utc=stamp))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                unavailable.append(name)
+
+    def indexed(kind, field, detail):
+        record = index.get(kind)
+        if record is None:
+            return {}
+        try:
+            stamp = normalize(utc(record[field]))
+            events.append(dict(utc=stamp, kind=kind, **{detail: record[detail]}))
+            return record
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            unavailable.append("index.json")
+            return {}
+
+    crash = indexed("crash", "timestamp", "pid")
+    save = indexed("autosave", "modified", "version")
+    missing = index.get("missing", [])
+    if not isinstance(missing, list) or not all(isinstance(x, str) for x in missing):
+        unavailable.append("index.json")
+        missing = []
+    events.sort(key=lambda event: event["utc"])
     findings = []
     stall = watchdog(root, crash)
     if stall:
         crash["watchdog"] = stall
         findings.append(f"GPU watchdog expired after {stall['seconds']} s waiting for {stall['wait']}. "
                         f"Submissions outstanding: {stall['started'] - stall['finished']}.")
-    if "0x887A0006" in crash.get("reason", []):
+    if isinstance(crash.get("reason"), list) and "0x887A0006" in crash["reason"]:
         findings.append("Device hung. Check the stopped command and queue context.")
     if any(row["kind"] == "timeout" for row in events):
         findings.append("GPU fence timeout recorded. Compare its time with the first driver event.")
@@ -79,8 +134,8 @@ def collect(root):
     extras = {p.name: read(p.name, {}) for p in sorted(root.glob("replay-*.json"))}
     if (root / "comparison.json").exists():
         extras["comparison.json"] = read("comparison.json", {})
-    return dict(session=index.get("session", root.name), timeline=events, triage=findings,
-                unavailable=sorted(set(unavailable + index.get("missing", []))),
+    return dict(session=str(index.get("session", root.name)), timeline=events, triage=findings,
+                unavailable=sorted(set(unavailable + missing)),
                 evicted=metrics.get("evicted", 0), captures=captures, crash=crash,
                 artifacts=index.get("artifacts", []), experiments=extras)
 
@@ -132,6 +187,6 @@ if __name__ == "__main__":
     parser.add_argument("--session", required=True, type=Path)
     root = parser.parse_args().session.resolve(strict=True)
     report = collect(root)
-    (root / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (root / "report.html").write_text(render(report), encoding="utf-8")
+    atomic_write(root / "report.json", json.dumps(report, indent=2))
+    atomic_write(root / "report.html", render(report))
     print(json.dumps({"session": report["session"], "report": str(root / "report.html")}))
