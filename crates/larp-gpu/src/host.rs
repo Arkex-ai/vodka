@@ -25,6 +25,44 @@ use crate::hostmem::Pool;
 
 mod cardwait;
 mod flight_history;
+
+// Exercise the same session gate and correlation API used during submission
+// and removal. The child gets a fresh OnceLock without changing process state.
+#[test]
+fn flight_history_session_marker_controls_correlation() {
+    use std::fs;
+    const CHILD: &str = "VODKA_HISTORY_TEST_CHILD";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let mut report = String::new();
+        if flight_history::session().is_some() {
+            flight_history::record(5, 8, "graphics", 42, 0, &[], [].iter());
+        }
+        flight_history::correlate(5, &mut report);
+        if mode == "on" {
+            assert!(report.contains("session=vodka-history-"));
+            assert!(report.contains("submission=8 queue=graphics fence=42"));
+        } else {
+            assert!(report.is_empty());
+        }
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("vodka-history-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let marker = root.join("flight-history");
+    for mode in ["off", "on"] {
+        if mode == "on" {
+            fs::write(&marker, "").unwrap();
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("flight_history_session_marker_controls_correlation")
+            .env(CHILD, mode)
+            .env("VODKA_DEBUG_SESSION", &root)
+            .status().unwrap();
+        assert!(status.success());
+    }
+    fs::remove_file(marker).unwrap();
+    fs::remove_dir(root).unwrap();
+}
 mod sweepfree;
 mod pass_context;
 pub(crate) mod sendprep;

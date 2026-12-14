@@ -33,9 +33,15 @@ $events=foreach($log in 'System','Application'){
 ConvertTo-Json -InputObject @($events) -Compress
 """ % (start, end + 1)
     try:
-        raw = subprocess.check_output(["powershell.exe", "-NoProfile", "-Command", command],
+        import ctypes
+        directory = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetSystemDirectoryW(directory, len(directory))
+        if not 0 < length < len(directory):
+            return None
+        shell = Path(directory.value) / "WindowsPowerShell/v1.0/powershell.exe"
+        raw = subprocess.check_output([str(shell), "-NoProfile", "-Command", command],
                                       timeout=20, stderr=subprocess.DEVNULL)
-        return json.loads(raw)
+        return [row for row in json.loads(raw) or [] if isinstance(row, dict)]
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
 
@@ -124,7 +130,19 @@ def watch(root, title, folder, command, flights):
                 break
             time.sleep(.5)
     except KeyboardInterrupt:
-        pass
+        state["interrupted"] = True
+        if child is not None and child.poll() is None:
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        for key, path in sources.items():
+            append_new(path, offsets[key], folder / key)
     finally:
         state.update(end=time.time(), status="closed", autosave=autosave(title),
                      crash=last_crash(folder / "crashes.log"))
@@ -135,12 +153,15 @@ def watch(root, title, folder, command, flights):
         state["missing"] = [key for key in (*sources, "windows.json") if not (folder / key).exists()]
         save(folder / "index.json", state)
         print(json.dumps(state), flush=True)
+    if state.get("interrupted"):
+        return 130
     return child.returncode if child and child.returncode is not None else 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--title", default="7952987A", help="Eight hexadecimal title ID digits")
     parser.add_argument("--data", type=Path, help="Override launcher data directory")
     parser.add_argument("--session", type=Path)
     parser.add_argument("--flights", action="store_true", help="Request DRED and runtime flight history")
@@ -148,7 +169,9 @@ def main():
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root = args.root.resolve()
-    title = (args.data or root / "data").resolve() / "7952987A"
+    if not re.fullmatch("[0-9a-fA-F]{8}", args.title):
+        parser.error("invalid title ID")
+    title = (args.data or root / "data").resolve() / args.title.upper()
     folder = args.session.resolve() if args.session else None
     if args.action == "watch":
         folder = folder or root / "logs/sessions" / uuid.uuid4().hex
@@ -163,6 +186,8 @@ def main():
     if not folder:
         parser.error("--session required")
     state = json.loads((folder / "index.json").read_bytes())
+    if not isinstance(state, dict) or state.get("status") not in ("watching", "closed"):
+        parser.error("invalid session status")
     if args.action == "capture":
         if state["status"] != "watching":
             parser.error("session closed")

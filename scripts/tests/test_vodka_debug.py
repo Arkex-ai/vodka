@@ -9,6 +9,16 @@ CLI = Path(__file__).resolve().parents[1] / "vodka_debug.py"
 
 
 class SessionTest(unittest.TestCase):
+    def test_invalid_index(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for data in ("{}", "[]", "{"):
+                Path(temp, "index.json").write_text(data)
+                for action in ("status", "capture"):
+                    result = subprocess.run([sys.executable, str(CLI), "--session", temp, action],
+                                            capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn(b"Traceback", result.stderr)
+
     def test_live(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
