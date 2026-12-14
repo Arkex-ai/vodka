@@ -22,10 +22,15 @@ class ReplayTest(unittest.TestCase):
             frame = SimpleNamespace(path=str(original), timestamp=9999999999, frameNumber=23)
             control.ReceiveMessage.side_effect = [
                 SimpleNamespace(type=2), SimpleNamespace(type=3), SimpleNamespace(type=2, newCapture=frame)]
-            result = capture(rd, root, 1, 42, 5)
+            result = capture(rd, root, 1, 42, 5, root.resolve())
             control.TriggerCapture.assert_called_once_with(1)
             self.assertEqual((root / result["file"]).read_bytes(), original.read_bytes())
             control.Shutdown.assert_called_once()
+            control.ReceiveMessage.side_effect = [
+                SimpleNamespace(type=3), SimpleNamespace(type=2, newCapture=frame)]
+            with self.assertRaisesRegex(RuntimeError, "outside"):
+                capture(rd, root, 1, 42, 5, root / "other")
+            self.assertEqual(control.Shutdown.call_count, 2)
 
     def test_nested_actions_and_shutdown(self):
         rd = Mock()

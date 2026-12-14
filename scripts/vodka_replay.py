@@ -4,11 +4,12 @@ from collections import Counter
 import json
 from pathlib import Path
 import shutil
+import sys
 import time
 import uuid
 
 
-def capture(rd, session, ident, pid, timeout):
+def capture(rd, session, ident, pid, timeout, source_dir):
     control = rd.CreateTargetControl("", ident, "VODKA diagnostics", False)
     if not control:
         raise RuntimeError("Cannot open the local RenderDoc target")
@@ -37,8 +38,13 @@ def capture(rd, session, ident, pid, timeout):
             if frame.timestamp < started:
                 continue
             source = Path(frame.path)
-            if source.suffix.lower() != ".rdc" or not source.is_file():
+            if not source.is_absolute() or source.parent != source_dir:
+                raise RuntimeError("Capture outside the selected directory")
+            source = source.resolve(strict=True)
+            if source.parent != source_dir or source.suffix.lower() != ".rdc" or not source.is_file():
                 raise RuntimeError("Expected a local RDC capture")
+            if type(frame.frameNumber) is not int or frame.frameNumber < 0:
+                raise RuntimeError("Invalid frame number")
             target = session / f"frame-{frame.frameNumber}-{uuid.uuid4().hex}.rdc"
             partial = target.with_suffix(".partial")
             try:
@@ -100,6 +106,7 @@ def main():
     record = actions.add_parser("capture")
     record.add_argument("--ident", type=int, required=True)
     record.add_argument("--pid", type=int, required=True)
+    record.add_argument("--source-dir", type=Path, required=True)
     record.add_argument("--timeout", type=int, default=60)
     play = actions.add_parser("replay")
     play.add_argument("file", type=Path)
@@ -110,11 +117,17 @@ def main():
         path = (session / args.file).resolve(strict=True)
         if path.parent != session or path.suffix.lower() != ".rdc" or not 1 <= args.loops <= 100:
             parser.error("Use a session RDC and 1..100 loops")
+    else:
+        source_dir = args.source_dir.resolve(strict=True)
+        if not source_dir.is_dir() or not 1 <= args.timeout <= 300:
+            parser.error("Use a local capture directory and timeout of 1..300 seconds")
+    if not sys.flags.isolated:
+        parser.error("Run with python -I in a trusted RenderDoc environment")
     import renderdoc as rd
     rd.InitialiseReplay(rd.GlobalEnvironment(), [])
     try:
         if args.action == "capture":
-            report = capture(rd, session, args.ident, args.pid, args.timeout)
+            report = capture(rd, session, args.ident, args.pid, args.timeout, source_dir)
         else:
             report = replay(rd, path, args.loops)
         output = session / f"replay-{uuid.uuid4().hex}.json"
