@@ -2359,7 +2359,7 @@ fn mark_fields(dirty: &std::sync::atomic::AtomicU16, bits: u16) {
 /// A host command list, recorded from allocators of the threads that open
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
-    pass_context: Mutex<Option<pass_context::Context>>,
+    pass_context: Option<Box<Mutex<Option<pass_context::Context>>>>,
     pub(crate) list: ID3D12GraphicsCommandList,
     /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
     /// (`crate::barriers`): cast once when the list is made.
@@ -7581,7 +7581,7 @@ impl Host {
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
             Ok(HostList {
-                pass_context: Mutex::new(None),
+                pass_context: dred_on().then(|| Box::new(Mutex::new(None))),
                 list,
                 list7,
                 compute: is_compute,
@@ -11440,7 +11440,9 @@ impl Host {
                     waited_through: self.waited.lock().unwrap_or_else(|e| e.into_inner())[queue],
                 };
                 for list in runs {
-                    *list.pass_context.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
+                    if let Some(slot) = &list.pass_context {
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
+                    }
                 }
             }
             working(was_working);
@@ -11779,7 +11781,8 @@ impl Host {
                     });
                     if done > 0 {
                         if let Some(current) = run
-                            && let Some(context) = *current.pass_context.lock().unwrap_or_else(|e| e.into_inner())
+                            && let Some(slot) = &current.pass_context
+                            && let Some(context) = *slot.lock().unwrap_or_else(|e| e.into_inner())
                         {
                             let marker = markers.iter().rev().find(|(at, _)| *at < done);
                             text.push_str(&context.describe(marker.map_or("", |(_, note)| note.as_str())));
@@ -12261,7 +12264,9 @@ impl HostList {
             (c.1, c.2) = (0, false);
         }
         if dirty & DIRTY_NOTES != 0 {
-            *self.pass_context.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if let Some(slot) = &self.pass_context {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         if dirty & DIRTY_SCRATCH != 0 {
