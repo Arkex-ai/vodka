@@ -32,6 +32,15 @@ class ReportTest(unittest.TestCase):
             report = json.loads((root / "report.json").read_bytes())
             self.assertEqual([e["kind"] for e in report["timeline"]], ["windows", "timing", "crash"])
             self.assertIn("Device hung", report["triage"][0])
+            self.assertNotIn("watchdog", report["crash"])
+            (root / "index.json").write_text(json.dumps({"crash": dict(timestamp=25, pid=27, complete=True)}))
+            (root / "crashes.log").write_text(
+                "unix time 20, process 123\nold\nunix time 25, process 27\n"
+                "card wait for the relay exceeded LARP_CARD_WAIT_BOUND_S after 30 s, "
+                "submissions started 315610, finished 315598\n")
+            subprocess.check_output(args)
+            report = json.loads((root / "report.json").read_bytes())
+            self.assertIn("Submissions outstanding: 12", report["triage"][0])
 
 
 if __name__ == "__main__":
