@@ -1,0 +1,18 @@
+name: Session test build
+on:
+  push:
+    branches: [windows-debug-ci]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked -p larp --bin vodka
+      - run: cargo test --locked -p larp-gpu --lib flight_history
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-windows-test
+          path: target/debug/vodka.exe
+          if-no-files-found: error
