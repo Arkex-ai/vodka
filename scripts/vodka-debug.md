@@ -11,4 +11,6 @@ Use the first command with the launcher closed. Start Play once and close the la
 
 Watch emits JSON lines with byte offsets. The session stores new log bytes, any child console output and a final index with Windows event metadata, missing sources and the latest autosave metadata. Windows events are time-correlated and can involve other applications. Review local artifacts before sharing. Without --session, last-crash reads the current installation's crash history. Exit 1 means no record was found.
 
+With a runtime that supports flight history, add --flights before watch to request detailed DRED and create the flight-history marker before launching. This changes timing. The runtime samples list resources and attaches matching rows to the crash report. Empty flight_history means no matching evidence was recorded.
+
 Test with python scripts/tests/test_vodka_debug.py.

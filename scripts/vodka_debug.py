@@ -62,7 +62,8 @@ def last_crash(path):
             report = "\n".join(lines[i+1:]).strip()
             stop = re.search(r"a list stopped at command (\d+) of (\d+) \(([^)]*)\)", report)
             shader = re.search(r"command \d+ \(op 6 Dispatch\): dispatch \[compute (\w+)\]", report)
-            return dict(timestamp=stamp, pid=pid, complete=bool(report),
+            history = re.findall(r"; flight history session=([^;\n]+)", report)
+            return dict(timestamp=stamp, pid=pid, complete=bool(report), flight_history=history,
                         reason=re.findall(r"0x887A[0-9A-Fa-f]{4}", report),
                         stopped=stop.groups() if stop else None,
                         compute=shader[1] if shader else None,
@@ -84,10 +85,12 @@ def append_new(source, offset, target):
         return stream.tell()
 
 
-def watch(root, title, folder, command):
+def watch(root, title, folder, command, flights):
     folder.mkdir(parents=True)
     captures = folder / "captures"
     captures.mkdir()
+    if flights:
+        (folder / "flight-history").touch()
     sources = {"launcher.log": root / "logs/launcher.log", "crashes.log": title / "crashes.log"}
     offsets = {key: path.stat().st_size if path.exists() else 0 for key, path in sources.items()}
     state = dict(session=folder.name, start=time.time(), sources=list(sources),
@@ -98,6 +101,8 @@ def watch(root, title, folder, command):
     try:
         if command:
             env = dict(os.environ, LARP_CAPTURE=str(captures), VODKA_DEBUG_SESSION=str(folder))
+            if flights:
+                env["LARP_D3D12_DRED"] = "1"
             with (folder / "runtime.log").open("ab") as log:
                 child = subprocess.Popen(command, cwd=root, env=env, stdout=log, stderr=log)
         while True:
@@ -131,6 +136,7 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--data", type=Path, help="Override launcher data directory")
     parser.add_argument("--session", type=Path)
+    parser.add_argument("--flights", action="store_true", help="Request DRED and runtime flight history")
     parser.add_argument("action", choices=["watch", "capture", "status", "last-crash"])
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -142,7 +148,7 @@ def main():
         command = args.command
         if command and command[0] == "--":
             command = command[1:]
-        return watch(root, title, folder, command)
+        return watch(root, title, folder, command, args.flights)
     if args.action == "last-crash":
         result = last_crash((folder or title) / "crashes.log")
         print(json.dumps(result))
