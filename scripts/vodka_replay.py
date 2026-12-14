@@ -38,7 +38,10 @@ def capture(rd, session, ident, pid, timeout, source_dir):
             if frame.timestamp < started:
                 continue
             source = Path(frame.path)
-            if not source.is_absolute() or source.parent != source_dir:
+            if not source.is_absolute() or source.drive.lower() != source_dir.drive.lower():
+                raise RuntimeError("Capture outside the selected directory")
+            # Windows may report an 8.3 alias for the configured directory.
+            if source.parent.resolve(strict=True) != source_dir:
                 raise RuntimeError("Capture outside the selected directory")
             source = source.resolve(strict=True)
             if source.parent != source_dir or source.suffix.lower() != ".rdc" or not source.is_file():
