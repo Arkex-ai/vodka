@@ -4,10 +4,18 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vodka_compare import compare, run_case
+from vodka_compare import compare, run_case, summarize
 
 
 class CompareTest(unittest.TestCase):
+    def test_timeout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            case = run_case(root / "case", [sys.executable, "-c", "import time; time.sleep(10)"],
+                            root / "input", None, 0, timeout=.2)
+            self.assertTrue(case["timed_out"])
+            self.assertEqual(compare(case, case)["status"], "inconclusive")
+
     def test_isolated_runs(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -28,6 +36,8 @@ print('50 fps, ' + sys.argv[1] + ' ms/frame')
 """
             a, b = [run_case(root / key, [sys.executable, "-c", program, ms], script, seed, 1)
                     for key, ms in [("A", "20"), ("B", "18")]]
+            self.assertEqual(summarize([a, b])["median_ms"], 19)
+            self.assertAlmostEqual(summarize([a, b])["stdev_ms"], 2 ** .5)
             self.assertEqual(compare(a, b)["delta_median_ms"], -2)
             self.assertEqual((seed / "profile").read_text(), "original")
             self.assertEqual(compare(a, dict(b, samples=0))["status"], "inconclusive")
