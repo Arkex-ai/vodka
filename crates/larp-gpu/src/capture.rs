@@ -7,6 +7,7 @@
 //! ([`key`], F7; or a file named `now` in the folder).
 
 use std::path::PathBuf;
+mod live;
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -105,9 +106,11 @@ pub(crate) fn listed(n: u64) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     if CHECKED.swap(n, Relaxed) != n
         && let Some(f) = folder()
-        && std::fs::remove_file(f.join("now")).is_ok()
     {
-        NOW.store(n + 2, Relaxed);
+        let requested = live::poll(n);
+        if std::fs::remove_file(f.join("now")).is_ok() || requested.is_some() {
+            NOW.store(n + 2, Relaxed);
+        }
     }
     let on_demand = on_demand(n);
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);

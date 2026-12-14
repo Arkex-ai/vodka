@@ -26,6 +26,7 @@ use crate::hostmem::Pool;
 mod cardwait;
 mod flight_history;
 mod sweepfree;
+mod pass_context;
 pub(crate) mod sendprep;
 
 /// Resource states without the console's own bits (compression hints from
@@ -2359,6 +2360,7 @@ fn mark_fields(dirty: &std::sync::atomic::AtomicU16, bits: u16) {
 /// A host command list, recorded from allocators of the threads that open
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
+    pass_context: Mutex<Option<pass_context::Context>>,
     pub(crate) list: ID3D12GraphicsCommandList,
     /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
     /// (`crate::barriers`): cast once when the list is made.
@@ -7580,6 +7582,7 @@ impl Host {
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
             Ok(HostList {
+                pass_context: Mutex::new(None),
                 list,
                 list7,
                 compute: is_compute,
@@ -11443,6 +11446,20 @@ impl Host {
                 sent_at: crate::cardzones::sent_at(),
             };
             sendprep::sent(&sent, runs.len());
+            if dred_on() {
+                let peer = crate::queues::other(queue);
+                let context = pass_context::Context {
+                    submission: sent.number,
+                    queue: crate::queues::name(queue),
+                    fence: sent.fence,
+                    peer: crate::queues::name(peer),
+                    title_after: after[peer],
+                    waited_through: self.waited.lock().unwrap_or_else(|e| e.into_inner())[queue],
+                };
+                for list in runs {
+                    *list.pass_context.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
+                }
+            }
             working(was_working);
             return Some((submitted, sent));
         }
@@ -11778,6 +11795,12 @@ impl Host {
                             .collect()
                     });
                     if done > 0 {
+                        if let Some(current) = run
+                            && let Some(context) = *current.pass_context.lock().unwrap_or_else(|e| e.into_inner())
+                        {
+                            let marker = markers.iter().rev().find(|(at, _)| *at < done);
+                            text.push_str(&context.describe(marker.map_or("", |(_, note)| note.as_str())));
+                        }
                         text.push_str(&in_flight(history, &markers, done as usize));
                         if let Some(current) = run {
                             flight_history::correlate(current.list.as_raw() as usize, &mut text);
@@ -12258,6 +12281,7 @@ impl HostList {
             (c.1, c.2) = (0, false);
         }
         if dirty & DIRTY_NOTES != 0 {
+            *self.pass_context.lock().unwrap_or_else(|e| e.into_inner()) = None;
             self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         if dirty & DIRTY_SCRATCH != 0 {
