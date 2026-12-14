@@ -17,7 +17,8 @@ class ReplayTest(unittest.TestCase):
         control.GetPID.return_value = 42
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            original = root / "source.rdc"
+            (root / "nested").mkdir()
+            original = root / "nested" / ".." / "source.rdc"
             original.write_bytes(b"fixture")
             frame = SimpleNamespace(path=str(original), timestamp=9999999999, frameNumber=23)
             control.ReceiveMessage.side_effect = [
