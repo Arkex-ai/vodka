@@ -14,7 +14,7 @@ class LiveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "captures").mkdir()
-            command = [sys.executable, str(CLI), "--session", temp, "--timeout", "2"]
+            command = [sys.executable, str(CLI), "--session", temp, "--timeout", "10"]
             with subprocess.Popen(command + ["shell"], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True) as child:
                 for action in ("ping", "capture"):
@@ -32,8 +32,8 @@ class LiveTest(unittest.TestCase):
                     if action == "capture":
                         image = root / "captures/frame-42.png"
                         image.write_bytes(b"\x89PNG\r\n\x1a\n")
-                        time.sleep(.1)
-                        self.assertTrue((root / "live/busy").exists())
+                        other = subprocess.run(command + ["ping"], capture_output=True, timeout=5)
+                        self.assertEqual(json.loads(other.stdout)["status"], "busy")
                         with image.open("ab") as stream:
                             stream.write(b"\0\0\0\0IEND\xaeB\x60\x82")
                     result = json.loads(child.stdout.readline())

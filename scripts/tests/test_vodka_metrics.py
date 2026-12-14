@@ -9,6 +9,25 @@ CLI = Path(__file__).resolve().parents[1] / "vodka_metrics.py"
 
 
 class MetricsTest(unittest.TestCase):
+    def test_follow_truncation(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(CLI.parent))
+        import vodka_metrics
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            index = root / "index.json"
+            index.write_text("{")
+            log = root / "runtime.log"
+            log.write_text("2026-12-13T12:00:00.000Z 60 fps, 16 ms/frame\n" * 3)
+            states = iter(["{}", '{"status":"closed"}'])
+            def update(_):
+                index.write_text(next(states))
+                log.write_text("2026-12-13T12:00:00.000Z host GPU device removed\n")
+            with patch.object(vodka_metrics.time, "sleep", update), patch("builtins.print"):
+                snapshot = vodka_metrics.collect(root, 2, True)
+            self.assertEqual((snapshot["total"], snapshot["evicted"]), (1, 0))
+            self.assertEqual(snapshot["events"][0]["kind"], "removed")
+
     def test_eviction(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

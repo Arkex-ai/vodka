@@ -9,6 +9,24 @@ CLI = Path(__file__).resolve().parents[1] / "vodka_report.py"
 
 
 class ReportTest(unittest.TestCase):
+    def test_invalid_rows_and_replaced_outputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stamp = "2026-12-13T12:00:00.1234567Z"
+            (root / "index.json").write_text('{"crash": [1], "missing": 7}')
+            (root / "windows.json").write_text('[null]')
+            (root / "metrics.json").write_text(json.dumps({"events": [
+                {}, None, dict(kind="wait", utc=stamp[:-1]), dict(utc=stamp),
+                dict(kind="timing", utc=stamp, ms=1, fps="bad"), dict(kind="wait", utc=stamp)]}))
+            original = root / "original"
+            original.write_text("preserved")
+            (root / "report.json").hardlink_to(original)
+            subprocess.check_output([sys.executable, str(CLI), "--session", temp])
+            self.assertEqual(original.read_text(), "preserved")
+            report = json.loads((root / "report.json").read_bytes())
+            self.assertEqual(report["timeline"], [dict(kind="wait", utc=stamp[:-2] + "+00:00")])
+            self.assertEqual(report["unavailable"], ["index.json", "metrics.json", "windows.json"])
+
     def test_timeline_and_partial_inputs(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

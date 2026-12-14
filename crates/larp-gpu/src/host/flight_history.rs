@@ -63,7 +63,11 @@ pub(super) fn record<'a>(
 }
 
 pub(super) fn correlate(identity: usize, report: &mut String) {
-    if let Some(id) = session() {
+    append_session(session(), identity, report);
+}
+
+fn append_session(session: Option<&str>, identity: usize, report: &mut String) {
+    if let Some(id) = session {
         let history = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
         let row = history.latest(identity).unwrap_or("list unavailable");
         let _ = write!(report, "; flight history session={id} {row}");
@@ -84,6 +88,18 @@ mod tests {
         assert_eq!(history.latest(0), None);
         history.record(7, "new".into());
         assert_eq!(history.latest(7), Some("new"));
+    }
+
+    #[test]
+    fn appends_only_enabled_session_and_identifies_missing_lists() {
+        let mut report = String::from("DRED");
+        append_session(None, 77, &mut report);
+        assert_eq!(report, "DRED");
+        append_session(Some("debug"), 78, &mut report);
+        assert_eq!(report, "DRED; flight history session=debug list unavailable");
+        record(77, 8, "compute", 99, 1, &[], [].iter());
+        append_session(Some("debug"), 77, &mut report);
+        assert!(report.ends_with("session=debug submission=8 queue=compute fence=99 list=1 pipelines=0 textures=0"));
     }
 
     #[test]
