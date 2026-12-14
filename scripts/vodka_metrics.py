@@ -7,7 +7,7 @@ import re
 import time
 
 CLOCK = re.compile(rb"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z)")
-TIMING = re.compile(rb"([\d.]+) fps, ([\d.]+) ms/frame")
+TIMING = re.compile(rb"(\d{1,10}(?:\.\d+)?) fps, (\d{1,10}(?:\.\d+)?) ms/frame")
 WAIT = re.compile(rb"card wait ended .*?ms=(\d+)")
 STALL = re.compile(rb"Wait on gpu fence timed out after (\d+)ms value (\d+)")
 
@@ -38,7 +38,11 @@ def collect(folder, limit, follow):
     total = 0
     while True:
         index = folder / "index.json"
-        closed = index.exists() and json.loads(index.read_bytes())["status"] == "closed"
+        try:
+            state = json.loads(index.read_bytes())
+            closed = isinstance(state, dict) and state.get("status") == "closed"
+        except (OSError, ValueError):
+            closed = False
         if source is None:
             for name in ("launcher.log", "runtime.log"):
                 candidate = folder / name
@@ -49,7 +53,9 @@ def collect(folder, limit, follow):
         if source:
             with source.open("rb") as log:
                 if source.stat().st_size < offset:
-                    offset = 0
+                    offset = total = 0
+                    before = -1
+                    history.clear()
                 log.seek(offset)
                 for line in log:
                     if not line.endswith(b"\n") and follow and not closed:
