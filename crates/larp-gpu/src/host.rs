@@ -24,6 +24,7 @@ use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod flight_history;
 mod sweepfree;
 pub(crate) mod sendprep;
 
@@ -10618,6 +10619,22 @@ impl Host {
             crate::list::recycle(lists, &order);
             return None;
         };
+        if flight_history::session().is_some() {
+            for &index in &order {
+                let run = lists[index].host();
+                let pipelines = run.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+                let textures = run.named.lock().unwrap_or_else(|e| e.into_inner());
+                flight_history::record(
+                    run.list.as_raw() as usize,
+                    sent.number,
+                    crate::queues::name(sent.queue),
+                    sent.fence,
+                    index,
+                    &pipelines,
+                    textures.keys(),
+                );
+            }
+        }
         let most = {
             let mut line = line();
             let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
@@ -11762,6 +11779,9 @@ impl Host {
                     });
                     if done > 0 {
                         text.push_str(&in_flight(history, &markers, done as usize));
+                        if let Some(current) = run {
+                            flight_history::correlate(current.list.as_raw() as usize, &mut text);
+                        }
                     } else if let Some(r) = run {
                         let pipelines = r.pipelines.lock().unwrap_or_else(|e| e.into_inner());
                         text.push_str(&format!(", its pipelines {pipelines:?}"));
