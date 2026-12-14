@@ -79,9 +79,13 @@ def append_new(source, offset, target):
     with stream:
         if os.fstat(stream.fileno()).st_size >= offset:
             stream.seek(offset)
+        remaining = os.fstat(stream.fileno()).st_size - stream.tell()
+        if remaining <= 0:
+            return stream.tell()
         with target.open("ab") as output:
-            while chunk := stream.read(65536):
+            while remaining and (chunk := stream.read(min(remaining, 65536))):
                 output.write(chunk)
+                remaining -= len(chunk)
         return stream.tell()
 
 
@@ -93,7 +97,7 @@ def watch(root, title, folder, command, flights):
         (folder / "flight-history").touch()
     sources = {"launcher.log": root / "logs/launcher.log", "crashes.log": title / "crashes.log"}
     offsets = {key: path.stat().st_size if path.exists() else 0 for key, path in sources.items()}
-    state = dict(session=folder.name, start=time.time(), sources=list(sources),
+    state = dict(session=folder.name, start=time.time(), sources=list(sources), watcher=os.getpid(),
                  capture_dir=str(captures), status="watching")
     save(folder / "index.json", state)
     print(json.dumps(state), flush=True)
@@ -111,8 +115,11 @@ def watch(root, title, folder, command, flights):
                 previous = offsets[key]
                 offsets[key] = append_new(path, previous, folder / key)
                 if previous != offsets[key]:
-                    print(json.dumps(dict(session=folder.name, source=key, offset=offsets[key],
-                                          time=time.time())), flush=True)
+                    event = dict(session=folder.name, source=key, offset=offsets[key], time=time.time())
+                    if key == "crashes.log":
+                        event["crash"] = last_crash(folder / key)
+                        event["autosave"] = autosave(title)
+                    print(json.dumps(event), flush=True)
             if finished:
                 break
             time.sleep(.5)
@@ -162,6 +169,9 @@ def main():
         (folder / "captures/now").touch(exist_ok=False)
         print(json.dumps({"session": folder.name, "requested": True}))
     else:
+        state["capture_pending"] = (folder / "captures/now").exists()
+        state["files"] = {str(path.relative_to(folder)): path.stat().st_size
+                          for path in folder.rglob("*") if path.is_file()}
         print(json.dumps(state))
     return 0
 
