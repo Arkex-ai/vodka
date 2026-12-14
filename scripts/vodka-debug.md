@@ -14,3 +14,12 @@ Watch emits JSON lines with byte offsets. The session stores new log bytes, any 
 With a runtime that supports flight history, add --flights before watch to request detailed DRED and create the flight-history marker before launching. This changes timing. The runtime samples list resources and attaches matching rows to the crash report. Empty flight_history means no matching evidence was recorded.
 
 Test with python scripts/tests/test_vodka_debug.py.
+
+## Privacy and process lifetime
+
+Use a private session folder. Sessions can include launcher and crash log excerpts,
+local paths, Windows event metadata, autosave metadata and captured images.
+Review these before sharing. The watcher reads the title folder under the data
+directory (default 7952987A, override with --title) without copying save contents.
+Ctrl+C stops collection. A child launched by watch gets three seconds to exit
+before termination. Use watch without a command to observe an independent process.
