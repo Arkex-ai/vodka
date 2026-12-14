@@ -5,7 +5,11 @@ use std::sync::OnceLock;
 
 pub(super) fn poll(current: u64) -> Option<u64> {
     static SESSION: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    let root = SESSION.get_or_init(|| std::env::var_os("VODKA_DEBUG_SESSION").map(Into::into)).as_ref()?;
+    let root = SESSION.get_or_init(|| {
+        let root = std::path::PathBuf::from(std::env::var_os("VODKA_DEBUG_SESSION")?);
+        let capture = std::path::PathBuf::from(std::env::var_os("LARP_CAPTURE")?);
+        (capture == root.join("captures")).then_some(root)
+    }).as_ref()?;
     let dir = root.join("live");
     if !dir.join("request").is_file() {
         return None;
@@ -32,7 +36,10 @@ fn accept(dir: &Path, current: u64) -> std::io::Result<Option<u64>> {
     // Only one polling thread can claim the request.
     std::fs::remove_file(request)?;
     let temp = dir.join(format!("{id}.tmp"));
-    std::fs::write(&temp, frame.to_string())?;
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    write!(file, "{frame}")?;
+    drop(file);
     std::fs::rename(temp, dir.join(format!("{id}.ack")))?;
     Ok((action == "capture").then_some(frame))
 }
@@ -54,6 +61,12 @@ mod tests {
             std::fs::remove_file(ack).unwrap();
             assert!(!dir.join("request").exists());
         }
+        let existing = dir.join(format!("{id}.tmp"));
+        std::fs::write(&existing, "preserved").unwrap();
+        std::fs::write(dir.join("request"), format!("{id} ping")).unwrap();
+        assert!(accept(&dir, 40).is_err());
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "preserved");
+        std::fs::remove_file(existing).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
 }

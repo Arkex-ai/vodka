@@ -30,10 +30,18 @@ def send(root, action, timeout):
     deadline = time.monotonic() + timeout
     # Serialize clients until the image has arrived. A second trigger can
     # otherwise move the runtime's pending capture to a different present.
-    lock = directory / "busy"
+    # The OS releases this lock even when a client is killed.
+    lock = (directory / "busy").open("a+b")
     try:
-        lock.touch(exist_ok=False)
-    except FileExistsError:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
         return dict(result, status="busy")
     try:
         temp.write_bytes(f"{token} {action}".encode("ascii"))
@@ -50,8 +58,11 @@ def send(root, action, timeout):
             time.sleep(.05)
         return dict(result, status="image_timeout" if "frame" in result else "ack_timeout")
     finally:
-        for path in (temp, request, lock):
-            path.unlink(missing_ok=True)
+        try:
+            for path in (temp, request):
+                path.unlink(missing_ok=True)
+        finally:
+            lock.close()
 
 
 def main():
